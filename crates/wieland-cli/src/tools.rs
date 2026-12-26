@@ -51,6 +51,20 @@ fn budget_setting(name: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
+/// A sandboxed shell may run as root and still not reach systemd. Its tools then get a time limit only, because a check
+/// without a memory cap is better than none.
+fn can_cap_memory() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        runs_as_root_under_systemd()
+            && Command::new("systemd-run")
+                .args(["--scope", "--quiet", "--collect", "--slice=build.slice"])
+                .args(["--", "true"])
+                .output()
+                .is_ok_and(|output| output.status.success())
+    })
+}
+
 fn runs_as_root_under_systemd() -> bool {
     let root = std::fs::read_to_string("/proc/self/status")
         .ok()
@@ -69,7 +83,7 @@ pub fn tool_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = if editing() {
         let seconds = budget_setting("WIELAND_HOOK_TIMEOUT", "90");
         let memory = budget_setting("WIELAND_HOOK_MEMORY", "2G");
-        if runs_as_root_under_systemd() {
+        if can_cap_memory() {
             let mut wrapped = Command::new("systemd-run");
             wrapped
                 .args(["--scope", "--quiet", "--collect", "--slice=build.slice"])

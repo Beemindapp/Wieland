@@ -175,6 +175,47 @@ if ! printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/ga
     exit 1
 fi
 echo "ok: hook passes gate-ts-good/src/good.ts"
+two="$root/$seed/two-configs"
+rm -rf "$two" && mkdir -p "$seed" && cp -r "$fixtures/gate-ts-two-configs" "$two"
+sed 's/add(1, 2)/add(1, "2")/' "$two/tests/add.test.ts" >"$two/tests/wrong.test.ts"
+edit_two_configs() {
+    printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$two/$1" | WIELAND_RULES="$rules" "$wieland" hook 2>&1
+}
+for file in tests/add.test.ts scratch/loose.ts; do
+    if ! two_out="$(edit_two_configs "$file")"; then
+        echo "FAIL: hook blocked $file, which tsconfig.json does not include"
+        echo "$two_out"
+        exit 1
+    fi
+done
+two_out="$(edit_two_configs tests/wrong.test.ts)" && two_rc=0 || two_rc=$?
+if [ "$two_rc" -ne 2 ] || ! grep -q "wrong.test.ts:5: \[tsc TS2345\]" <<<"$two_out" || grep -q "TS2307\|TS2591" <<<"$two_out"; then
+    echo "FAIL: a test file was not checked with its own config (got $two_rc)"
+    echo "$two_out"
+    exit 1
+fi
+echo "ok: hook checks a test file with the config that includes it"
+mkdir -p "$seed/no-systemd"
+printf '#!/bin/sh\necho "Failed to connect to bus" >&2\nexit 1\n' >"$seed/no-systemd/systemd-run"
+chmod +x "$seed/no-systemd/systemd-run"
+boxed="$(PATH="$root/$seed/no-systemd:$PATH" edit_two_configs tests/wrong.test.ts)" && boxed_rc=0 || boxed_rc=$?
+if [ "$boxed_rc" -ne 2 ] || ! grep -q "TS2345" <<<"$boxed"; then
+    echo "FAIL: a shell that cannot reach systemd gets no check (got $boxed_rc)"
+    echo "$boxed"
+    exit 1
+fi
+echo "ok: the hook checks in a shell that cannot reach systemd, too"
+old="$root/$seed/old-lines"
+rm -rf "$old" && cp -r "$two" "$old"
+git -C "$old" init -q && git -C "$old" add . && git -C "$old" -c user.name=ci -c user.email=ci@localhost -c core.hooksPath=/dev/null commit -qm start
+printf '\nexport const sum: string = add(1, 2);\n' >>"$old/tests/wrong.test.ts"
+old_out="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$old/tests/wrong.test.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && old_rc=0 || old_rc=$?
+if [ "$old_rc" -ne 2 ] || ! grep -q "wrong.test.ts:5: .*(this line is unchanged since the last commit)" <<<"$old_out" || ! grep "wrong.test.ts:8: " <<<"$old_out" | grep -qv "unchanged"; then
+    echo "FAIL: old and new faults are not told apart (got $old_rc)"
+    echo "$old_out"
+    exit 1
+fi
+echo "ok: a fault on a line the edit did not touch is marked"
 
 echo "== PixiJS module: gate and hook integration =="
 pixi_bad="$(cd ci/fixtures/gate-pixi-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && pixi_bad_ok=0 || pixi_bad_ok=1
@@ -203,14 +244,14 @@ if grep '^[^ ].*: \[' <<<"$pixi_bad" | grep -qv '\[pixi-'; then
     echo "$pixi_bad"
     exit 1
 fi
-for expected in "src/menu.ts:8: \\[pixi-listener-needs-event-mode\\]" "src/menu.ts:21: \\[pixi-shape-then-style\\]"; do
+for expected in "src/menu.ts:9: \\[pixi-listener-needs-event-mode\\]" "src/menu.ts:22: \\[pixi-shape-then-style\\]" "src/menu.ts:27: advice \\[pixi-no-global-mipmaps\\]" "src/menu.ts:28: advice \\[pixi-toon-highlight-off\\]" "src/menu.ts:29: advice \\[pixi-toon-highlight-off\\]" "src/lights.ts:"{4,5,14}": advice \\[pixi-hide-a-dark-light\\]" "src/masks.ts:"{4,5,6,7}": advice \\[pixi-only-a-sprite-masks-softly\\]" "src/masks.ts:12: \\[pixi-sprite-needs-a-texture\\]" "src/masks.ts:"{16,17,18,19}": \\[pixi-no-backward-gradient\\]"; do
     if ! grep -q "$expected" <<<"$pixi_bad"; then
         echo "FAIL: expected '$expected' in gate output for gate-pixi-bad"
         echo "$pixi_bad"
         exit 1
     fi
 done
-if grep -q 'src/menu.ts:6:' <<<"$pixi_bad"; then
+if grep -q 'src/menu.ts:7:' <<<"$pixi_bad"; then
     echo "FAIL: a listener with its own eventMode was reported"
     exit 1
 fi
@@ -235,6 +276,45 @@ for project in no-pixi pixi-7; do
     fi
 done
 echo "ok: a project without PixiJS, or with PixiJS 7, hears nothing"
+rm -rf "$seed/lender" "$seed/borrower"
+mkdir -p "$seed/lender/node_modules"
+cp ci/fixtures/gate-pixi-bad/package.json "$seed/lender/"
+cp -r ci/fixtures/gate-pixi-bad "$seed/borrower"
+printf '{ "name": "borrower", "private": true }\n' >"$seed/borrower/package.json"
+ln -s ../lender/node_modules "$seed/borrower/node_modules"
+borrower="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$root/$seed/borrower/src/scene.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && borrower_rc=0 || borrower_rc=$?
+if [ "$borrower_rc" -ne 2 ] || ! grep -q "\[pixi-init-options\]" <<<"$borrower" || ! grep -q "\[pixi-hide-a-dark-light\]" <<<"$borrower"; then
+    echo "FAIL: the module stays off in a folder that borrows its packages through a link (got $borrower_rc)"
+    echo "$borrower"
+    exit 1
+fi
+echo "ok: a folder that borrows its packages through a link gets the module"
+rm -rf "$seed/pixi-2d" "$seed/pixi-newer"
+cp -r ci/fixtures/gate-pixi-bad "$seed/pixi-2d"
+cp -r ci/fixtures/gate-pixi-bad "$seed/pixi-newer"
+printf '{ "name": "pixi-2d", "private": true, "dependencies": { "pixi.js": "^8.24.0" } }\n' >"$seed/pixi-2d/package.json"
+for package in @pixi/3d pixi.js; do
+    mkdir -p "$seed/pixi-newer/node_modules/$package"
+    printf '{ "name": "%s", "version": "99.0.0" }\n' "$package" >"$seed/pixi-newer/node_modules/$package/package.json"
+done
+bug_rules="$(grep -l '^checked_up_to:' rules/typescript/pixi/*.md | xargs -n1 basename -s .md)"
+for project in pixi-2d pixi-newer; do
+    printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$root/$seed/$project/src/scene.ts" | WIELAND_RULES="$rules" "$wieland" hook >"$seed/$project.out" 2>&1 || true
+done
+for rid in $bug_rules; do
+    package="$(sed -n 's/^package: "\(.*\)"$/\1/p' "rules/typescript/pixi/$rid.md")"
+    if { [ "$package" != pixi.js ] && grep -q "$rid" "$seed/pixi-2d.out"; } || ! grep -q '\[pixi-listener-needs-event-mode\]' "$seed/pixi-2d.out"; then
+        echo "FAIL: $rid is about $package and must stay silent, and only it, where that package is not listed"
+        cat "$seed/pixi-2d.out"
+        exit 1
+    fi
+    if ! grep -q "advice \[$rid\] .*(not checked on $package 99.0.0)" "$seed/pixi-newer.out"; then
+        echo "FAIL: $rid does not say that it was not checked on the installed version"
+        cat "$seed/pixi-newer.out"
+        exit 1
+    fi
+done
+echo "ok: rules about an open bug ($(wc -w <<<"$bug_rules")) follow the package and its installed version"
 pixi_hook="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/gate-pixi-bad/src/scene.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && pixi_rc=0 || pixi_rc=$?
 if [ "$pixi_rc" -ne 2 ] || ! grep -q "\[pixi-listener-needs-event-mode\]" <<<"$pixi_hook"; then
     echo "FAIL: hook did not block gate-pixi-bad with exit 2 (got $pixi_rc)"
@@ -337,6 +417,14 @@ if broken_out="$(sim_hook sim/totals/totals.go)" || ! grep -q "the check could n
     exit 1
 fi
 echo "ok: a broken rule file is reported instead of being answered from the cache"
+
+echo "== glTF model template (templates/gltf-models) =="
+if ! models_out="$(node --test ci/fixtures/gltf-models/check-models.test.mjs 2>&1)"; then
+    echo "FAIL: the model check"
+    echo "$models_out"
+    exit 1
+fi
+echo "ok: $(sed -n 's/^# pass //p;s/^ℹ pass //p' <<<"$models_out") tests of the model check pass"
 
 echo "== Elixir gate and hook integration =="
 ex_bad="$(cd ci/fixtures/gate-elixir-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && ex_bad_ok=0 || ex_bad_ok=1
@@ -501,5 +589,38 @@ if ! printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$fixtures/p
     exit 1
 fi
 echo "ok: project check blocks project-bad, passes project-good"
+own="$(mktemp -d)"
+trap 'rm -rf "$own"' EXIT
+own_gate() { (cd "$own" && WIELAND_RULES="$rules" "$wieland" gate "$@" 2>&1); }
+if own_out="$(own_gate --all)" || ! grep -q "no Cargo.toml" <<<"$own_out"; then
+    echo "FAIL: gate --all in a folder with nothing to check has to say so"
+    echo "$own_out"
+    exit 1
+fi
+mkdir "$own/models"
+printf 'x' >"$own/models/schön.bin"
+printf 'checks:\n  - name: models\n    run: echo "got [$WIELAND_FILES]"; exit 1\n    extensions: [.bin]\n' >"$own/wieland.yaml"
+git -C "$own" init -q
+git -C "$own" add -A
+for mode in --staged --all; do
+    own_out="$(own_gate "$mode")" && own_rc=0 || own_rc=$?
+    if [ "$own_rc" -ne 1 ] || ! grep -q "\[project:models\]" <<<"$own_out"; then
+        echo "FAIL: gate $mode did not run a project check without any source file around (exit $own_rc)"
+        echo "$own_out"
+        exit 1
+    fi
+done
+if ! grep -q "got \[models/schön.bin\]" <<<"$(own_gate --staged)"; then
+    echo "FAIL: gate --staged did not hand the staged file to the project check"
+    own_gate --staged || true
+    exit 1
+fi
+sed -i 's/run: .*/run: "true"/' "$own/wieland.yaml"
+if ! own_out="$(own_gate --all)" || ! grep -q "only project checks" <<<"$own_out" || ! own_gate --staged >/dev/null; then
+    echo "FAIL: a passing project check without source files is not clean"
+    echo "$own_out"
+    exit 1
+fi
+echo "ok: project checks run for staged files of any kind and in a folder without a language manifest"
 
 echo "== all checks passed =="

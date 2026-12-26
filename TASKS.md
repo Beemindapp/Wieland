@@ -263,3 +263,44 @@ Plan: `spec/PIXI-MODULE.md`.
 
 - [x] **The language found for a file is handed on.** `check_sources` found the root by the file's language, then `check_project` guessed the language again from the folder and took the first manifest, so a `.go` file beside a `tsconfig.json` passed unchecked in the hook. `--staged`, `--file` and `--all` had the same fault.
       *Done when:* in a folder with four manifests the hook, `--staged`, `--file` and `--all` report a planted mistake in each language, and a file no detector ran for is named on stderr. — verified 2026-12-23: `ci/fixtures/two-manifests` in `ci/check.sh`; the version before the fix fails that test.
+
+---
+
+## Template — glTF models
+
+- [x] **`templates/gltf-models/`.** One script without packages that reads the header of every `.glb`, names what `@pixi/3d` ignores without an error, and remembers names and shape key order per model, so a loss stops the build until somebody names it.
+      *Done when:* every planted fault is found and nothing else, good files stay silent, a loss passes only when it is named exactly; all in `ci/check.sh`.
+- [x] **Project checks reach every staged file.** `gate --staged` and `--changed` dropped everything that is not source code before the project checks ran, and git's quoting hid names with umlauts. `gate --all` refused a folder that has only a `wieland.yaml`.
+      *Done when:* a staged `.bin` with an umlaut in its name reaches a project check, `--all` runs project checks without a language manifest and says that nothing else was checked, and a folder with neither still fails; all in `ci/check.sh`.
+
+---
+
+## M12 follow-up — rules about bugs in @pixi/3d
+
+- [x] **`package`, `checked_up_to`, `fixed_in`.** A rule about a bug of the library follows the installed version.
+      *Done when:* the rule is silent where the package is not listed and from `fixed_in` on, and only advises, naming the version, above `checked_up_to`; wrong use fails `validate`; unit tests and `ci/check.sh`.
+- [x] **Five rules.** `pixi-no-global-mipmaps` and `pixi-toon-highlight-off` (check), `pixi-host-the-decoders`, `pixi-write-into-weights` and `pixi-check-packed-models` (judge).
+      *Done when:* both detectors report their planted mistakes and stay silent on the false-alarm cases; `check-examples --pack pixi` is clean.
+- [x] **Three rules for PixiJS itself.** `pixi-sprite-needs-a-texture` and `pixi-no-backward-gradient` (gate, the second with `checked_up_to`), `pixi-only-a-sprite-masks-softly` (check).
+      *Done when:* the detectors report the planted mistakes and stay silent on gradients that are drawn right, on real soft masks and on union types; the wrong gradients and the recommended way out are confirmed in a browser. — browser part verified 2026-12-24 in headless Chrome (WebGL): (1,0) to (0,1) and (0,1) to (1,0) are both drawn from bottom right to top left, `repeat` from right to left is drawn from left to right, the mirrored shape is right; `new Sprite(source)` stays empty; a text as mask shows its whole rectangle.
+
+All of the above verified 2026-12-26: `ci/check.sh` green in one run, 64 tests of the model check (24 sample models agree with the loader of @pixi/3d 0.2.1), `check-examples --pack pixi` clean.
+
+---
+
+## Fix — the hook judged tests by the wrong config
+
+- [x] **A file is checked with the config that includes it.** After an edit the linter checked types against the nearest `tsconfig.json`, also for a file only `tsconfig.tests.json` includes, or none, and reported its imports as unknown (TS2591, TS2307). The check at a commit passed the same file.
+      *Done when:* the hook passes a sound test file outside `tsconfig.json`, still blocks a type error in it, passes a file no config includes, and marks a finding on a line that is unchanged since the last commit; all in `ci/check.sh`. — verified 2026-12-26: in one real project the hook wrongly blocked 39 of 45 test and tool files before, none after.
+
+- [x] **Shells that cannot reach systemd.** A sandboxed shell runs as root but may not start a capped job. The hook then checked nothing and hid the reason, and the commit check blocked every commit.
+      *Done when:* with a `systemd-run` that fails, the hook still blocks a type error and the commit check passes sound files. — hook in `ci/check.sh`; commit check tried by hand 2026-12-26, old version exit 1, new version exit 0.
+
+## M12 follow-up — borrowed packages and what phones taught
+
+- [x] **The module follows a link.** A folder whose `node_modules` is a link lists no packages of its own, so the PixiJS rules stayed off without a word.
+      *Done when:* such a folder gets the module, its own list wins over the borrowed one; unit test and `ci/check.sh`.
+- [x] **Six rules from measurements.** `pixi-hide-a-dark-light` (check); `pixi-warm-up-behind-the-loading-screen`, `pixi-no-pane-over-the-picture`, `pixi-light-still-things-once`, `pixi-sound-never-holds-the-game`, `pixi-compare-speed-in-turns` (judge).
+      *Done when:* the detector reports the planted lights and stays silent on eleven correct ways to handle one; `check-examples --pack pixi` is clean.
+- [x] **`--forbid-names` for the model check.** Stops helper objects and numbered copies in a finished model.
+      *Done when:* patterns match node names only and exactly; tests of the model check.

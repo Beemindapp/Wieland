@@ -67,7 +67,7 @@ Only findings in the edited file block an edit. Project-level findings (a missin
 block `gate --all`, the pre-commit hook and CI.
 
 A module adds rules for one library to a language pack. The first is PixiJS (`pixi.js` 8, `@pixi/3d`,
-`@pixi/sound`): 7 rules block, 7 advise, 7 are text in the skill `wieland-pixi`. It is active only when the
+`@pixi/sound`): 9 rules block, 11 advise, 15 are text in the skill `wieland-pixi`. It is active only when the
 nearest `package.json` lists the library. Details: [`spec/PIXI-MODULE.md`](spec/PIXI-MODULE.md).
 
 ## Editor and agent hooks
@@ -125,7 +125,8 @@ tools/pixi/       oxlint plugin of the PixiJS module, and the packages its examp
 tools/elixir/     Mix project that builds the pinned Credo escript with Wieland's custom checks
 skills/           version notes for TypeScript 7, Go 1.26 and Elixir 1.20
 templates/        project templates (elixir-phoenix: Sobelow and boundary checks; go-simulation: a Go package that must
-                  give the same result on every run, and server timeouts)
+                  give the same result on every run, and server timeouts; gltf-models: a guard for .glb files in
+                  PixiJS 3D)
 hooks/            hook templates
 ci/               check.sh, check-examples.sh, install.sh, publish-public.sh, fixtures
 ```

@@ -1,6 +1,8 @@
 import { Material3D, Mesh3D, View3D } from "@pixi/3d";
-import { Container, Graphics, Sprite, Texture } from "pixi.js";
+import { ToonMaterial } from "@pixi/3d/extras";
+import { CanvasSource, Container, FillGradient, Graphics, Sprite, type Text, Texture, TextureSource } from "pixi.js";
 import type { MaterialOptions } from "@pixi/3d";
+import type { ToonMaterialOptions } from "@pixi/3d/extras";
 import type { NodeOptions } from "pixi.js";
 
 const press = (): void => undefined;
@@ -178,4 +180,67 @@ export function rootClearedBeforeDestroy(view: View3D): void {
 
 export function alphaForAnOwnShader(bit: object): Material3D {
   return new Material3D({ alpha: 0.4, extraBits: [bit] });
+}
+
+export function mipmapsPerPicture(): TextureSource {
+  const source = new TextureSource({ autoGenerateMipmaps: true });
+  source.autoGenerateMipmaps = true;
+  return source;
+}
+
+export function otherDefaults(): void {
+  TextureSource.defaultOptions.scaleMode = "nearest";
+  TextureSource.defaultOptions.autoGenerateMipmaps = false;
+  Object.assign(TextureSource.defaultOptions, { scaleMode: "linear" });
+}
+
+export function toonHighlights(options: ToonMaterialOptions, size: number): ToonMaterial[] {
+  const plain = new ToonMaterial({ specularSize: -0.1 });
+  plain.specularSize = size;
+  return [
+    plain,
+    new ToonMaterial(options),
+    new ToonMaterial({ specularSize: size }),
+    new ToonMaterial({ specularSize: 0, ...options }),
+  ];
+}
+
+class Highlight {
+  specularSize = 0.2;
+}
+
+export function ownHighlight(): Highlight {
+  const highlight = new Highlight();
+  highlight.specularSize = 0;
+  return highlight;
+}
+
+export function masksThatWork(target: Container, soft: Sprite, either: Sprite | Text): void {
+  target.mask = soft;
+  target.setMask({ mask: soft, channel: "alpha" });
+  target.mask = new Graphics();
+  target.setMask({ mask: new Graphics(), channel: "red" });
+  target.setMask({ mask: new Graphics(), inverse: true });
+  target.mask = either;
+}
+
+export function ownMask(shape: { mask: number }): void {
+  shape.mask = 3;
+}
+
+export function spritesWithATexture(source: TextureSource, either: Texture | TextureSource): Sprite[] {
+  return [Sprite.from(source), Sprite.from(new CanvasSource()), new Sprite(either), new Sprite(Texture.WHITE)];
+}
+
+export function gradientsDrawnRight(end: { x: number; y: number }): FillGradient[] {
+  return [
+    new FillGradient({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 } }),
+    new FillGradient({ start: { x: 1, y: 1 }, end: { x: 0, y: 0 } }),
+    new FillGradient({ start: { x: 1, y: 0 }, end: { x: 0, y: 0 } }),
+    new FillGradient({ start: { x: 0, y: 1 }, end: { x: 0, y: 0 } }),
+    new FillGradient({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 }, wrapMode: "repeat" }),
+    new FillGradient({ type: "radial" }),
+    new FillGradient({ start: { x: 1, y: 0 }, end }),
+    new FillGradient(0, 0, 1, 1),
+  ];
 }

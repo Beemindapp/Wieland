@@ -146,26 +146,28 @@ fn run_git_scope(rules_dir: &str, scope: &Scope, fail_open: bool) -> ExitCode {
         return infra_failure("not inside a git repository", fail_open);
     };
     let skip = crate::hook::skip_list();
-    let sources: Vec<(PathBuf, Language)> = scope_files(scope)
+    let touched: Vec<PathBuf> = scope_files(scope)
         .unwrap_or_default()
         .into_iter()
         .map(|f| top.join(f))
         .filter(|p| p.is_file())
         .filter(|p| !crate::hook::is_skipped(p, &skip))
+        .collect();
+    let project_blocks = match crate::project_checks::for_paths(&touched) {
+        Ok(found) => found,
+        Err(err) => return infra_failure(&err, fail_open),
+    };
+    let sources: Vec<(PathBuf, Language)> = touched
+        .into_iter()
         .filter_map(|p| {
             let language = crate::hook::language_of(&p.to_string_lossy())?;
             Some((p, language))
         })
         .collect();
-    if sources.is_empty() {
+    if sources.is_empty() && project_blocks.is_empty() {
         println!("gate: no Rust, TypeScript, Go or Elixir files in scope");
         return ExitCode::SUCCESS;
     }
-    let staged: Vec<PathBuf> = sources.iter().map(|(p, _)| p.clone()).collect();
-    let project_blocks = match crate::project_checks::for_paths(&staged) {
-        Ok(found) => found,
-        Err(err) => return infra_failure(&err, fail_open),
-    };
     let mut outcome = crate::hook::check_sources(rules_dir, &sources);
     outcome.blocking.extend(project_blocks);
     for file in &outcome.unchecked {
@@ -193,10 +195,17 @@ fn run_git_scope(rules_dir: &str, scope: &Scope, fail_open: bool) -> ExitCode {
 
 fn check_directory(rules_dir: &str, start: &Path) -> Result<Report, String> {
     let Some((languages, root)) = project_languages(start) else {
-        return Err(format!(
+        let missing = format!(
             "no Cargo.toml, tsconfig.json, go.mod or mix.exs at or above {}",
             start.display()
-        ));
+        );
+        let has_own_checks =
+            wieland_core::find_project(start)?.is_some_and(|p| !p.file.checks.is_empty());
+        if !has_own_checks {
+            return Err(missing);
+        }
+        eprintln!("gate: {missing}; only the checks in wieland.yaml run");
+        return Ok(Report::default());
     };
     let mut report = Report::default();
     for language in languages {
@@ -255,7 +264,8 @@ pub fn print_report(report: &Report) -> ExitCode {
     }
     if report.blocking.is_empty() {
         match report.languages.as_slice() {
-            [] | [Language::Rust] => {
+            [] => println!("gate: clean (no source files, only project checks)"),
+            [Language::Rust] => {
                 println!("gate: clean ({} deny-set lint(s) checked)", report.checked)
             }
             languages => {
@@ -415,11 +425,17 @@ fn primary_span(spans: &serde_json::Value) -> (String, u64) {
     }
 }
 
+const PLAIN_NAMES: &[&str] = &["-c", "core.quotePath=false"];
+
 pub fn scope_files(scope: &Scope) -> Option<Vec<String>> {
     match scope {
         Scope::All => None,
-        Scope::Staged => Some(git_files(&["diff", "--cached", "--name-only"])),
-        Scope::Changed => Some(git_files(&["diff", "--name-only", "HEAD"])),
+        Scope::Staged => Some(git_files(
+            &[PLAIN_NAMES, &["diff", "--cached", "--name-only"]].concat(),
+        )),
+        Scope::Changed => Some(git_files(
+            &[PLAIN_NAMES, &["diff", "--name-only", "HEAD"]].concat(),
+        )),
         Scope::Files(files) => Some(files.clone()),
     }
 }

@@ -16,5 +16,5 @@ pub use compile::{
 pub use corpus::{Corpus, CorpusError};
 pub use frontmatter::{parse_rule, section_headings};
 pub use project::{PROJECT_FILE, Project, ProjectCheck, ProjectFile, find_project, parse_project};
-pub use rule::{Detect, Enforceability, Language, Module, Pack, Rule, Severity, Tier};
+pub use rule::{Detect, Enforceability, Language, Module, Pack, Rule, Severity, Tier, Version};
 pub use validate::{Finding, validate_corpus};

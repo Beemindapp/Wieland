@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -110,8 +111,64 @@ fn gate_and_respond(args: &[String]) -> Option<ExitCode> {
     for problem in outcome.unchecked.iter().chain(&outcome.failures) {
         eprintln!("wieland hook: not checked: {problem}");
     }
+    mark_old_lines(&mut outcome.blocking);
     outcome.blocking.extend(project_blocks);
     respond(agent, &outcome.blocking, &outcome.advice)
+}
+
+type LineRanges = Vec<(u64, u64)>;
+
+/// An edit can break a line it did not touch, so an old line still blocks. The note keeps an agent from repairing a
+/// fault that was there before as if the edit had caused it.
+fn mark_old_lines(blocking: &mut [gate::Violation]) {
+    let mut known: HashMap<String, Option<LineRanges>> = HashMap::new();
+    for violation in blocking.iter_mut().filter(|v| v.line > 0) {
+        let changed = known
+            .entry(violation.file.clone())
+            .or_insert_with(|| changed_lines(Path::new(&violation.file)));
+        let is_old = changed.as_ref().is_some_and(|ranges| {
+            !ranges
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&violation.line))
+        });
+        if is_old {
+            violation
+                .title
+                .push_str(" (this line is unchanged since the last commit)");
+        }
+    }
+}
+
+fn changed_lines(file: &Path) -> Option<LineRanges> {
+    let folder = file.parent()?;
+    let name = file.file_name()?;
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .arg("--")
+            .arg(name)
+            .current_dir(folder)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    git(&["ls-files", "--error-unmatch"])?;
+    let diff = git(&["diff", "--unified=0", "--no-color", "--no-ext-diff", "HEAD"])?;
+    Some(parse_changed_lines(&String::from_utf8_lossy(&diff.stdout)))
+}
+
+pub fn parse_changed_lines(diff: &str) -> LineRanges {
+    diff.lines()
+        .filter_map(|line| {
+            let new_side = line.strip_prefix("@@ ")?.split(' ').nth(1)?;
+            let (from, count) = new_side.strip_prefix('+').map(|range| {
+                let (from, count) = range.split_once(',').unwrap_or((range, "1"));
+                (from.parse::<u64>().ok(), count.parse::<u64>().ok())
+            })?;
+            let (from, count) = (from?, count?);
+            (count > 0).then(|| (from, from + count - 1))
+        })
+        .collect()
 }
 
 pub fn skip_list() -> Vec<PathBuf> {
@@ -417,6 +474,13 @@ pub fn installed_rules_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_the_changed_lines_of_a_diff() {
+        let diff = "--- a/x.ts\n+++ b/x.ts\n@@ -3 +3,2 @@ function\n-old\n+@@ new\n+new\n@@ -9,2 +10,0 @@\n-gone\n@@ -20 +19 @@\n-a\n+b\n";
+        assert_eq!(super::parse_changed_lines(diff), vec![(3, 4), (19, 19)]);
+        assert!(super::parse_changed_lines("").is_empty());
+    }
+
     #[test]
     fn files_are_grouped_by_their_own_language() {
         let dir =

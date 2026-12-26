@@ -1,6 +1,6 @@
 const PIXI = 'pixi.js';
 const PIXI_3D = ['@pixi/3d', '@pixi/3d/extras'];
-const PIXI_SOURCES = [PIXI, ...PIXI_3D, '@pixi/sound'];
+const PIXI_SOURCES = [PIXI, ...PIXI_3D, '@pixi/sound', 'pixi.js/html-source'];
 
 const LEGACY_PACKAGES = new Set([
   'pixi3d',
@@ -73,11 +73,26 @@ const LEAVES = new Set([
   'TilingSprite',
 ]);
 
+const SOFT_MASKS = new Set(['Sprite', 'AnimatedSprite']);
+const HARD_MASKS = new Set(['Text', 'BitmapText', 'HTMLText', 'TilingSprite', 'NineSliceSprite']);
+const PICTURE_SOURCES = new Set([
+  'TextureSource',
+  'BufferImageSource',
+  'CanvasSource',
+  'CompressedSource',
+  'CubeTextureSource',
+  'ElementImageSource',
+  'ExternalSource',
+  'HTMLSource',
+  'ImageSource',
+  'VideoSource',
+]);
 const NODES = new Set([...LEAVES, 'Container', 'Container3D', 'Mesh3D', 'Model3D', 'Sprite3D']);
 const TEXTS = new Set(['Text', 'HTMLText']);
 const MATERIALS = new Set(['Material3D', 'FlatMaterial', 'PhongMaterial', 'ToonMaterial']);
 const POINTER_EVENT = /^(?:global)?(?:pointer|mouse|touch|click|tap|rightclick|rightdown|rightup|wheel)/;
 const ADDERS = new Set(['addChild', 'addChildAt', 'attach']);
+const LIGHTS = new Set(['PointLight', 'SpotLight', 'DirectionalLight']);
 const TRANSPARENT = new Set([
   'TSAsExpression',
   'TSNonNullExpression',
@@ -141,6 +156,14 @@ const walk = (node, visit) => {
     if (Array.isArray(value)) for (const child of value) walk(child, visit);
     else if (value && typeof value === 'object') walk(value, visit);
   }
+};
+
+const numberOf = (node) => {
+  const value = unwrap(node);
+  if (value?.type === 'Literal' && typeof value.value === 'number') return value.value;
+  if (value?.type !== 'UnaryExpression' || value.operator !== '-') return undefined;
+  const positive = numberOf(value.argument);
+  return positive === undefined ? undefined : -positive;
 };
 
 const helpers = (context) => {
@@ -648,6 +671,152 @@ const capTimeStep = forPixi('elapsedMS has no upper limit', (program, tools, rep
   });
 });
 
+const globalMipmaps = forPixi('Mipmaps for everything leave a 3D view empty', (program, tools, report) => {
+  const isDefaults = (node) => {
+    const target = unwrap(node);
+    return (
+      target?.type === 'MemberExpression' &&
+      propertyName(target) === 'defaultOptions' &&
+      tools.importedName(unwrap(target.object), [PIXI]) === 'TextureSource'
+    );
+  };
+  const isTrue = (node) => unwrap(node)?.type === 'Literal' && unwrap(node).value === true;
+  walk(program, (node) => {
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && isTrue(node.right)) {
+      const target = unwrap(node.left);
+      if (propertyName(target) === 'autoGenerateMipmaps' && isDefaults(target.object)) report(node, 'This also reaches the data textures of the 3D view');
+    }
+    const call = calledMethod(node);
+    if (call?.name === 'assign' && call.object.name === 'Object' && isDefaults(node.arguments[0])) {
+      for (const source of node.arguments.slice(1).map(unwrap)) {
+        const entry = source.type === 'ObjectExpression' && source.properties.find((property) => propertyName(property) === 'autoGenerateMipmaps');
+        if (entry && isTrue(entry.value)) report(entry, 'This also reaches the data textures of the 3D view');
+      }
+    }
+  });
+});
+
+const toonHighlight = forPixi('specularSize 0 still draws a highlight', (program, tools, report) => {
+  const isZero = (node) => unwrap(node)?.type === 'Literal' && unwrap(node).value === 0;
+  walk(program, (node) => {
+    if (tools.constructed(node, PIXI_3D) === 'ToonMaterial') {
+      const options = unwrap(node.arguments[0]);
+      if (options?.type !== 'ObjectExpression') return;
+      const last = options.properties.findLast((property) => property.type !== 'Property' || property.computed || propertyName(property) === 'specularSize');
+      if (last?.type === 'Property' && !last.computed && isZero(last.value)) report(last, 'A small bright dot stays');
+    }
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && isZero(node.right)) {
+      const target = unwrap(node.left);
+      if (propertyName(target) === 'specularSize' && tools.classOf(target.object) === 'ToonMaterial') report(node, 'A small bright dot stays');
+    }
+  });
+});
+
+const spriteFromSource = forPixi('A sprite shows a texture, not a source', (program, tools, report) => {
+  walk(program, (node) => {
+    if (tools.constructed(node, [PIXI]) !== 'Sprite') return;
+    const name = tools.classOf(node.arguments[0]);
+    if (PICTURE_SOURCES.has(name)) report(node, `${name} is not a texture, the sprite stays empty`);
+  });
+});
+
+const softMask = forPixi('Only a Sprite makes a soft mask', (program, tools, report) => {
+  const check = (mask, channel) => {
+    const name = tools.classOf(mask);
+    if (HARD_MASKS.has(name)) report(mask, `${name} as a mask is a hard rectangle`);
+    else if (channel && channel !== 'red' && (name === 'Container' || LEAVES.has(name)) && !SOFT_MASKS.has(name)) {
+      report(mask, `channel does nothing when the mask is ${name}`);
+    }
+  };
+  walk(program, (node) => {
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && propertyName(unwrap(node.left)) === 'mask') check(node.right);
+    const isSetMask = calledMethod(node)?.name === 'setMask';
+    if (!isSetMask && !NODES.has(tools.constructed(node, [PIXI]))) return;
+    const options = literalOptions(node);
+    if (!options?.has('mask')) return;
+    const channel = unwrap(options.get('channel'));
+    check(options.get('mask'), isSetMask && channel?.type === 'Literal' ? channel.value : undefined);
+  });
+});
+
+const gradientDirection = forPixi('A gradient that runs backwards is drawn wrong', (program, tools, report) => {
+  const point = (node, missing) => {
+    if (!node) return missing;
+    const place = unwrap(node);
+    if (place.type !== 'ObjectExpression' || place.properties.length !== 2) return undefined;
+    const [x, y] = ['x', 'y'].map((axis) => numberOf(place.properties.find((property) => propertyName(property) === axis)?.value));
+    return x === undefined || y === undefined ? undefined : [x, y];
+  };
+  const word = (node, missing) => (node ? unwrap(node).value : missing);
+  walk(program, (node) => {
+    if (tools.constructed(node, [PIXI]) !== 'FillGradient') return;
+    const options = literalOptions(node);
+    const numbers = node.arguments.slice(0, 4).map(numberOf);
+    const [start, end] = options
+      ? [point(options.get('start'), [0, 0]), point(options.get('end'), [0, 1])]
+      : numbers.length === 4 && !numbers.includes(undefined)
+        ? [numbers.slice(0, 2), numbers.slice(2)]
+        : [];
+    if (!start || !end || word(options?.get('type'), 'linear') !== 'linear') return;
+    const wrap = word(options?.get('wrapMode'), 'clamp-to-edge');
+    const [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+    if (wrap === 'clamp-to-edge' && dx * dy < 0) report(node, 'It is drawn along the other diagonal');
+    if (['repeat', 'mirror-repeat'].includes(wrap) && (dx < 0 || dy < 0)) report(node, `With wrapMode ${wrap} it is drawn from end to start`);
+  });
+});
+
+const enclosing = (node, isWanted) => {
+  let current = node.parent;
+  while (current && !isWanted(current)) current = current.parent;
+  return current;
+};
+
+const BRANCHES = new Set(['IfStatement', 'ConditionalExpression', 'LogicalExpression', 'SwitchCase', 'CatchClause']);
+
+const darkLight = forPixi('A light at strength 0 costs as much as a bright one', (program, tools, report) => {
+  const viewsAskedForTheirLights = new Set();
+  const dark = [];
+  const text = (node) => tools.source.getText(unwrap(node));
+  walk(program, (node) => {
+    if (node.type === 'MemberExpression' && propertyName(node) === 'lights') viewsAskedForTheirLights.add(text(node.object));
+    if (node.type !== 'VariableDeclarator') return;
+    if (node.id.type === 'ObjectPattern' && node.init && node.id.properties.some((property) => propertyName(property) === 'lights')) {
+      viewsAskedForTheirLights.add(text(node.init));
+    }
+    const created = unwrap(node.init);
+    if (node.id.type !== 'Identifier' || !LIGHTS.has(tools.constructed(created, PIXI_3D))) return;
+    const options = unwrap(created.arguments[0]);
+    if (options?.type !== 'ObjectExpression' || options.properties.some((property) => property.type !== 'Property' || property.computed)) return;
+    if (options.properties.some((property) => propertyName(property) === 'visible')) return;
+    const strength = options.properties.find((property) => propertyName(property) === 'intensity');
+    if (strength && numberOf(strength.value) === 0) dark.push({ created, strength, variable: tools.variableOf(node.id) });
+  });
+  const staysDarkInTheView = (reference, bornIn, views) => {
+    if (reference.isWrite()) return reference.init === true;
+    const node = reference.identifier;
+    const parent = node.parent;
+    if (parent.type === 'MemberExpression' && parent.object === node) {
+      const name = propertyName(parent);
+      if (name === undefined || name === 'visible' || name === 'parent') return false;
+      if (parent.parent.type === 'CallExpression' && parent.parent.callee === parent) return name === 'lookAt';
+      const isLitAtOnce = name === 'intensity' && parent.parent.type === 'AssignmentExpression' && enclosing(parent, isFunction) === bornIn;
+      return !isLitAtOnce;
+    }
+    const call = calledMethod(parent);
+    if (call?.name !== 'addChild' || !parent.arguments.includes(node) || propertyName(call.object) !== 'root') return false;
+    if (BRANCHES.has(enclosing(parent, (outer) => isFunction(outer) || BRANCHES.has(outer.type))?.type)) return false;
+    views.add(text(call.object.object));
+    return true;
+  };
+  for (const { created, strength, variable } of dark) {
+    const views = new Set();
+    const bornIn = enclosing(created, isFunction);
+    if (!variable.references.every((reference) => staysDarkInTheView(reference, bornIn, views))) continue;
+    if (views.size === 0 || [...views].some((view) => viewsAskedForTheirLights.has(view))) continue;
+    report(strength, 'It takes one of 32 places and is still calculated for every pixel it reaches');
+  }
+});
+
 const pinRenderer = forPixi('A shader for WebGL only needs a pinned renderer', (program, tools, report) => {
   const shaders = [];
   let unpinned = false;
@@ -675,15 +844,21 @@ export default {
     'alpha-mode': alphaMode,
     'cap-resolution': capResolution,
     'cap-time-step': capTimeStep,
+    'dark-light': darkLight,
     'event-mode': eventMode,
     'frame-allocation': frameAllocation,
     'frame-redraw': frameRedraw,
+    'global-mipmaps': globalMipmaps,
+    'gradient-direction': gradientDirection,
     'init-options': initOptions,
     'leaf-children': leafChildren,
     'no-legacy-packages': noLegacyPackages,
     'no-v7-graphics': noV7Graphics,
     'one-render': oneRender,
     'pin-renderer': pinRenderer,
+    'soft-mask': softMask,
+    'sprite-from-source': spriteFromSource,
+    'toon-highlight': toonHighlight,
     'view-root': viewRoot,
   },
 };

@@ -73,6 +73,24 @@ properties:
       (rules/<language>/<module>/). The gate loads a module only for a project whose nearest
       package.json depends on the library, so other projects never see its rules.
 
+  package:
+    type: string
+    description: >
+      Optional, module rules only. The rule counts only where this one package of the module is listed
+      in package.json, for example "@pixi/3d" for a rule that means nothing in a 2D project.
+
+  checked_up_to:
+    type: string
+    pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    description: >
+      Optional, needs package. For a rule about a bug of the library: the last version in which the bug was
+      seen. With a newer version installed the rule only advises and names that version.
+
+  fixed_in:
+    type: string
+    pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    description: "Optional, needs package. From this installed version on the rule is silent."
+
   ts_version:
     type: [string, "null"]
     pattern: "^[0-9]+\\.[0-9]+$"

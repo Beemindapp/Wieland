@@ -139,6 +139,41 @@ impl Module {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Version([u64; 3]);
+
+impl TryFrom<String> for Version {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl std::str::FromStr for Version {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let release = text.split(['-', '+']).next().unwrap_or_default();
+        let numbers: Vec<u64> = release
+            .split('.')
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .map_err(|_| format!("`{text}` is not a version like 1.2.3"))?;
+        <[u64; 3]>::try_from(numbers)
+            .map(Version)
+            .map_err(|_| format!("`{text}` is not a version like 1.2.3"))
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pack {
     pub language: Language,
@@ -264,6 +299,9 @@ pub struct Rule {
     pub applies_to: Vec<String>,
     pub language: Language,
     pub module: Option<Module>,
+    pub package: Option<String>,
+    pub checked_up_to: Option<Version>,
+    pub fixed_in: Option<Version>,
     pub ts_version: Option<String>,
     pub go_version: Option<String>,
     pub elixir_version: Option<String>,

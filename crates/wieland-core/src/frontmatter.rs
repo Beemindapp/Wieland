@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::rule::{Detect, Enforceability, Language, Module, Rule, Severity, Tier};
+use crate::rule::{Detect, Enforceability, Language, Module, Rule, Severity, Tier, Version};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +21,12 @@ struct FrontMatter {
     language: Language,
     #[serde(default)]
     module: Option<Module>,
+    #[serde(default)]
+    package: Option<String>,
+    #[serde(default)]
+    checked_up_to: Option<Version>,
+    #[serde(default)]
+    fixed_in: Option<Version>,
     #[serde(default)]
     ts_version: Option<String>,
     #[serde(default)]
@@ -89,6 +95,9 @@ pub fn parse_rule(path: &Path, text: &str) -> Result<Rule, ParseError> {
         applies_to: fm.applies_to,
         language: fm.language,
         module: fm.module,
+        package: fm.package,
+        checked_up_to: fm.checked_up_to,
+        fixed_in: fm.fixed_in,
         ts_version: fm.ts_version,
         go_version: fm.go_version,
         elixir_version: fm.elixir_version,

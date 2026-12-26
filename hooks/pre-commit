@@ -64,7 +64,7 @@ fi
 
 cap="${WIELAND_PRECOMMIT_TIMEOUT:-180}"
 mem="${WIELAND_PRECOMMIT_MEMORY:-4G}"
-if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ] && [ "$(id -u)" = 0 ]; then
+if [ -d /run/systemd/system ] && [ "$(id -u)" = 0 ] && systemd-run --scope --quiet --collect --slice=build.slice -- true >/dev/null 2>&1; then
     run="systemd-run --scope --quiet --collect --slice=build.slice -p RuntimeMaxSec=$cap -p MemoryMax=$mem -p MemorySwapMax=0 -- nice -n 19"
 elif command -v timeout >/dev/null 2>&1; then
     run="timeout $cap nice -n 19"

@@ -1,6 +1,7 @@
-import { Material3D, Mesh3D, View3D } from "@pixi/3d";
+import { Material3D, Mesh3D, PointLight, View3D } from "@pixi/3d";
+import { ToonMaterial } from "@pixi/3d/extras";
 import { Graphics as OldGraphics } from "@pixi/graphics";
-import { Application, Graphics, Point, Shader, Sprite, Text, Texture } from "pixi.js";
+import { Application, CanvasSource, FillGradient, Graphics, Point, Shader, Sprite, Text, Texture, TextureSource } from "pixi.js";
 
 export async function start(): Promise<void> {
   const app = new Application({ width: 800 });
@@ -34,4 +35,22 @@ export function legacy(): OldGraphics {
 
 export function createWave(vertex: string, fragment: string): Shader {
   return Shader.from({ gl: { vertex, fragment } });
+}
+
+export function createCloth(): ToonMaterial {
+  TextureSource.defaultOptions.autoGenerateMipmaps = true;
+  return new ToonMaterial({ specularSize: 0 });
+}
+
+export function createStamp(): Sprite {
+  const stamp = new Sprite(new CanvasSource());
+  stamp.mask = new Text({ text: "1" });
+  return stamp;
+}
+
+export const dusk = new FillGradient({ start: { x: 1, y: 0 }, end: { x: 0, y: 1 } });
+
+export function addFlash(view: View3D): void {
+  const flash = new PointLight({ intensity: 0 });
+  view.root.addChild(flash);
 }

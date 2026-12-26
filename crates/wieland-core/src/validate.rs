@@ -154,6 +154,23 @@ pub fn validate_corpus(corpus: &Corpus) -> Vec<Finding> {
             }
         }
 
+        match (&rule.package, rule.module) {
+            (Some(package), Some(module)) => {
+                if !module.packages().iter().any(|(name, _)| name == package) {
+                    push(format!(
+                        "package `{package}` is not one of the packages of module `{}`",
+                        module.name()
+                    ));
+                }
+            }
+            (Some(_), None) => push("package needs a module".to_string()),
+            (None, _) => {
+                if rule.checked_up_to.is_some() || rule.fixed_in.is_some() {
+                    push("checked_up_to and fixed_in need a package".to_string());
+                }
+            }
+        }
+
         for foreign in rule.detect.foreign_detectors(rule.language) {
             push(format!(
                 "a {} rule may not carry detect.{foreign}",

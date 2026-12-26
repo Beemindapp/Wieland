@@ -536,3 +536,34 @@ fn a_module_rule_must_be_in_the_modules_language() {
         findings_for(&VALID.replace("category: ownership", "category: ownership\nmodule: pixi"));
     assert!(findings.iter().any(|f| f.contains("belongs to typescript")));
 }
+
+#[test]
+fn version_limits_need_a_package_of_the_module() {
+    let rule = |more: &str| {
+        findings_for(&typescript_rule(
+            "pixi-example",
+            "pixi",
+            &format!("\nmodule: pixi{more}"),
+        ))
+    };
+    let whole = "\npackage: \"@pixi/3d\"\nchecked_up_to: \"0.2.1\"\nfixed_in: \"0.3.0\"";
+    assert!(rule(whole).is_empty(), "{:?}", rule(whole));
+    assert!(has(&rule("\nchecked_up_to: \"0.2.1\""), "need a package"));
+    assert!(has(
+        &rule("\npackage: \"left-pad\""),
+        "is not one of the packages of module `pixi`"
+    ));
+}
+
+#[test]
+fn a_version_limit_is_a_whole_version() {
+    for wrong in ["0.3", "next", "1.2.3.4"] {
+        let text = typescript_rule(
+            "pixi-example",
+            "pixi",
+            &format!("\nmodule: pixi\npackage: \"@pixi/3d\"\nfixed_in: \"{wrong}\""),
+        );
+        let error = parse_rule(Path::new("rule.md"), &text).expect_err(wrong);
+        assert!(error.message.contains("is not a version like 1.2.3"));
+    }
+}

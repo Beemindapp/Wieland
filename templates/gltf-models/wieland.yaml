@@ -1,0 +1,8 @@
+# Copy the check into your own wieland.yaml and put the folder with your models in both places.
+# Wieland runs it on edited and committed models; `wieland gate --all` runs it on the whole folder.
+# Models written by a shell command reach no edit hook, so run the script before every build as well.
+checks:
+  - name: models
+    run: node checks/check-models.mjs assets/models --list assets/models.json
+    extensions: [.glb, .gltf]
+    paths: [assets/models/]

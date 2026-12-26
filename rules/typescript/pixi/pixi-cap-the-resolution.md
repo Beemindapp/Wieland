@@ -18,7 +18,7 @@ detect:
 autofix: false
 sources: [wieland]
 status: stable
-reviewed: "2026-12-23"
+reviewed: "2026-12-26"
 ---
 
 ## Rule
@@ -52,3 +52,6 @@ export async function start(app: Application): Promise<void> {
   });
 }
 ```
+
+## Notes
+Measured on one phone that reports 3: a 3D scene ran at 55 frames per second with a limit of 2 and at 38 with 3. In another game the canvas alone at 2 instead of 3 saved about 9 ms per frame, though the 3D view inside kept its size, because the last pass filled every pixel of the canvas. For a still picture 3 is fine.
